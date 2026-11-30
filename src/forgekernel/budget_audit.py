@@ -136,6 +136,60 @@ def sts(checkpoints: list[Checkpoint], budget_max: int) -> StsResult:
                      s_at_bmax=s_final, s_equiv=2.0 ** (score / 100.0))
 
 
+# ---------------------------------------------------------------- aggregates (AscendGYM A6)
+# Geometric-mean speedup, fast_p and Cost-to-Gain answer "how much, how broadly, and at what
+# marginal cost" -- three questions a single final number cannot separate.
+_INF = float("inf")
+
+
+def gm_speedup(speedups) -> float:
+    """Geometric-mean speedup across tasks (no-improvement tasks carry 1.0, equal weight).
+
+    Empty input -> 1.0 (nothing measured is not a gain). A non-positive speedup is clamped to a
+    tiny positive floor so a zero reading cannot make the log undefined."""
+    vals = [max(float(s), 1e-12) for s in speedups]
+    if not vals:
+        return 1.0
+    return math.exp(sum(math.log(v) for v in vals) / len(vals))
+
+
+def fast_p(speedups, p: float) -> float:
+    """The fraction of tasks whose speedup is strictly greater than ``p`` (KernelBench fast_p).
+
+    ``p >= 1`` in practice; an empty input is 0.0 (no task cleared the bar)."""
+    vals = list(speedups)
+    if not vals:
+        return 0.0
+    return sum(1 for s in vals if float(s) > p) / len(vals)
+
+
+def ctg(checkpoints: list[Checkpoint], delta: float, *, ref_index: int = 0) -> float:
+    """Cost-to-Gain: tokens spent from checkpoint ``ref_index`` to reach a ``delta`` relative gain.
+
+    From reference checkpoint ``r`` (speedup ``S_r``), the smallest ``B_k - B_r`` over later
+    checkpoints whose running best reaches ``(1+delta)·S_r``; ``+inf`` when the target is not
+    reached (AscendGYM's "empty set is +inf"). ``delta`` is a fraction (0.01 / 0.05 / 0.10).
+
+    Returns ``+inf`` (not a number) when a required token cost is unknown -- the same discipline
+    as :func:`sts`: an unmeasurable cost cannot yield a finite CTG, so it is not estimated.
+    """
+    if not (0 <= ref_index < len(checkpoints)):
+        raise IndexError(f"ref_index {ref_index} out of range for {len(checkpoints)} checkpoints")
+    ref = checkpoints[ref_index]
+    if (ref.cumulative_tokens is None) or (not ref.tokens_available):
+        return _INF
+    best = _monotone_best(checkpoints)
+    target = (1.0 + float(delta)) * best[ref_index]
+    out = _INF
+    for k in range(ref_index + 1, len(checkpoints)):
+        c = checkpoints[k]
+        if (c.cumulative_tokens is None) or (not c.tokens_available):
+            return _INF          # a missing coordinate inside the window -> cannot price the gain
+        if best[k] >= target:
+            out = min(out, int(c.cumulative_tokens) - int(ref.cumulative_tokens))
+    return out
+
+
 def render_sts(res: StsResult) -> str:
     """A one-block human digest of an STS verdict (number or ``unavailable`` + the breakdown)."""
     if not res.available:

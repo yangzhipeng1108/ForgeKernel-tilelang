@@ -202,12 +202,18 @@ Batch1/2/3 按难度分层（访存→多步→复杂 attention/融合），每�
 
 ### A3 经验分类 + 正增益才入 KB —— 现状：KB 有沉淀、无自动抽取/分类/门槛
 
+> ✅ **已落地**：`search_loop.lessons(records)` → `{strategy:[arm,mean,best], code:[change,reward,ratio]}`，
+> 只收 `reward>min_reward` 的项（含 0.1 阈值）。测试见 `tests/test_ascendgym_a3a7.py`。
+
 - **现状核实**：`hw_kb/` + `loop/kb_harvest`（harvest 时写 KB），但经验**不分类**（strategy vs code），
   也**不强制"实测正增益才入"**（靠 recipe 人工写）。
 - **补什么**：harvest 时把候选按 **strategy**（攻哪个方向）/ **code**（怎么写）标注；只把
   `reward_of > 阈值 且 correctness` 的项标为可 warm-start。
 
 ### A4 反馈三分层 —— 现状：eval 已区分、命名可对齐
+
+> ✅ **已落地**：`inner/results.feedback_triplet(stdout)` → `{build_ok, correct, perf_measured}`，
+> 编不过/算错/变慢/歧义各走一轴（歧义为 None）。
 
 - **现状核实**：`inner/results.py` 的 `parse_eval` 已判 PASS/FAILED；`IterationRecord.error` 存失败
   签名、`correctness` 存对错。
@@ -216,17 +222,24 @@ Batch1/2/3 按难度分层（访存→多步→复杂 attention/融合），每�
 
 ### A5 终局复测不计预算 —— 现状：复测存在、口径可明确
 
+> ✅ **已核实+钉住**：`best_confirmation.run_best_confirmation` 只读 records、返回 dict，**不写
+> IterationRecord**——终局复测本就在迭代流之外；`test_ascendgym_a3a7` 用源码断言钉住此契约。
+
 - **现状核实**：`launch`/`run_parity` 有复测；loop 的 `NEUTRAL`（committed not evaluated）行接近。
 - **补什么**：终局 re-eval 明确**不进 `IterationRecord` 的改进序列**、不作 `reward` 事件（AscendGYM
   的"final re-evaluation 不计预算、不回灌"）。
 
 ### A6 CTG / fast_p / GM —— 现状：有多基线对比、无这组聚合
 
+> ✅ **已落地**：`budget_audit.ctg/gm_speedup/fast_p`（空集 +∞、缺成本 +∞，与 STS 同纪律）。
+
 - **现状核实**：`timing_audit` + `launch.render_comparison_table`（多基线并列），但无 CTG/fast_p/GM。
 - **补什么**：`ctg(records, delta)`（从 checkpoint 再涨 δ% 还要多少 token，空集=+∞）、`fast_p`（达
   >p× 的占比）、`gm_speedup`（几何均值），作为多 run/多任务的聚合口径。
 
 ### A7 难度分级 + 上下文 —— 现状：task/hw_kb 已有结构
+
+> ✅ **已落地**：`Task.difficulty`(1/2/3，可空) + `Task.context`(dict) + `[task]` 解析（`_KEYS` 已加）。
 
 - **现状核实**：`tasks/` + `hw_kb/<lang>/<arch>/` 已按语言/arch 分层、`task.toml` 带 arch/shape。
 - **补什么**：可加 `difficulty`(1/2/3) 与"部署上下文"元数据（模型/阶段/TP/dtype/batch/seq），与

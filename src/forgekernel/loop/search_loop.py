@@ -331,6 +331,44 @@ def render_advice(prop: Proposal, *, top: int = 3) -> str:
 # generate -> evaluate -> select -> mutate cycle is verified deterministically with no GPU.
 
 
+def lessons(records, gate_window: str = GATE_WINDOW_DEFAULT, *, min_reward: float = 0.0
+            ) -> dict:
+    """Distil a run's measured outcomes into reusable lessons (AscendGYM A3).
+
+    Two kinds, the same split the AscendGYM harness accumulates:
+
+    - **strategy** — which technique arms actually paid: one line per arm whose mean measured
+      reward is strictly positive (``> min_reward``), with its sample count and best single gain.
+      This is "try this kind of change on a kernel like this", abstracted from the code.
+    - **code** — the concrete winning changes: the ``change`` text of each KEEP row whose own
+      reward is strictly positive, with its ratio. This is "this exact edit gained X".
+
+    Gating on a **positive measured reward** is the point (AscendGYM: only validated lessons with
+    positive measured gains are reused). A no-improvement or reverted attempt produces no lesson,
+    so a warm start cannot inherit a proven null. Returns
+    ``{"strategy": [{arm,n,mean_reward,best_gain}...], "code": [{iter,change,reward,ratio}...]}``;
+    both lists are sorted best-first and empty when nothing paid.
+    """
+    stats, rows = build_stats(records, gate_window)
+    by_iter = {getattr(r, "iter", None): r for r in records}
+    strategy = [
+        {"arm": a.arm, "n": a.n, "mean_reward": a.mean_reward, "best_gain": a.best_gain}
+        for a in stats.values()
+        if a.n and a.mean_reward > min_reward
+    ]
+    strategy.sort(key=lambda d: d["mean_reward"], reverse=True)
+    code = []
+    for row in rows:
+        if row.verdict == "KEEP" and row.reward > min_reward:
+            rec = by_iter.get(row.iter)
+            change = getattr(rec, "change", "") if rec is not None else ""
+            if change:
+                code.append({"iter": row.iter, "change": change,
+                             "reward": row.reward, "ratio": row.ratio})
+    code.sort(key=lambda d: d["reward"], reverse=True)
+    return {"strategy": strategy, "code": code}
+
+
 @dataclass(frozen=True)
 class Genome:
     """One candidate strategy: the ordered technique arms it applies.

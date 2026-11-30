@@ -114,7 +114,7 @@ _MODULE_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_.-]*$")
 
 # Every key each table may hold; anything else is a mistake, not an extension point.
 _KEYS = {
-    "task": {"language", "arch", "acc_precise"},
+    "task": {"language", "arch", "acc_precise", "difficulty", "context"},
     "reference": {"run", "source", "blackbox", "deny", "deny_urls", "deny_modules"},
     "comparison": {"name", "run"},
     "target": {"ratio", "ms", "timing"},
@@ -242,6 +242,11 @@ class Task:
     leaderboard: Leaderboard | None = None
     comparisons: tuple = field(default=())   # Comparison, in task.toml order
     acc_precise: str | None = None           # [task] acc_precise: fp16 / tf32 / fp32 or None
+    # [task] difficulty (optional, 1/2/3) and a free-form deployment context (model / phase /
+    # tp / dtype / batch / seq). Both are advisory metadata for grouping tasks by a workload's
+    # difficulty and its origin (AscendGYM A7); they do not change how a task is built.
+    difficulty: int | None = None
+    context: dict = field(default_factory=dict)
 
     @property
     def mode(self) -> str:
@@ -303,6 +308,8 @@ def load_task(task_dir: str | Path, *, kb_root: Path | None = None,
                 + (f"; this tree has {', '.join(known)}" if known else ""))
 
     acc_precise = _read_acc_precise(t, problems)
+    difficulty = _read_difficulty(t, problems)
+    context = _read_context(t, problems)
     board = _read_leaderboard(d, cfg, problems) if "leaderboard" in cfg else None
     if board is None:
         description = _read_description(d, problems)
@@ -339,7 +346,8 @@ def load_task(task_dir: str | Path, *, kb_root: Path | None = None,
     return Task(name=name, dir=d, language=language, arch=arch_tok, description=description,
                 shapes=tuple(shapes), reference=reference, target=target, teacher=teacher,
                 student=student, budget=budget, notes=tuple(notes), leaderboard=board,
-                comparisons=tuple(comparisons), acc_precise=acc_precise)
+                comparisons=tuple(comparisons), acc_precise=acc_precise,
+                difficulty=difficulty, context=context)
 
 
 BOARD_SUITES = ("flashinfer-bench", "sol-execbench")
@@ -546,6 +554,32 @@ def _read_acc_precise(t: dict, problems: list[str]) -> str | None:
                         f"got {val!r}")
         return None
     return val
+
+
+def _read_difficulty(t: dict, problems: list[str]) -> int | None:
+    """``[task] difficulty`` (optional 1/2/3) -- advisory tier for grouping/aggregation only.
+
+    Omitted is the common case (None). When present it must be an int 1..3 (AscendGYM's three
+    difficulty levels); a typo is a problem named now, not a silent mis-bucket later."""
+    val = t.get("difficulty")
+    if val is None:
+        return None
+    if not isinstance(val, int) or isinstance(val, bool) or not (1 <= val <= 3):
+        problems.append(f"[task] difficulty must be 1, 2 or 3 (or omitted), got {val!r}")
+        return None
+    return val
+
+
+def _read_context(t: dict, problems: list[str]) -> dict:
+    """``[task.context]`` (optional) -- the workload context a kernel came from (model / phase /
+    tp / dtype / batch / seq). Advisory metadata for reporting; a non-table value is a problem."""
+    val = t.get("context")
+    if val is None:
+        return {}
+    if not isinstance(val, dict):
+        problems.append(f"[task] context must be a table (key = value), got {type(val).__name__}")
+        return {}
+    return dict(val)
 
 
 def _kb_dir(kb_root: Path | None, language: str, arch: str) -> Path:
