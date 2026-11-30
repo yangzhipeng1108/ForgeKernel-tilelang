@@ -291,6 +291,9 @@ ForgeKernel 的 `lang_mode.py` 只有 **3 个模式** `cutedsl / cuda / tilelang
 
 - **A8（P1）Ascend arch 支持**：`arch.py` 加 `ascendNNNx` token 解析 + `Arch` 分派；`lang_mode` 不变
   （仍 `tilelang`）。**纯解析、无 GPU 可单测**（`parse("ascend910c")` 不抛、`sm_code()` 给 ascend target）。
+  > ✅ **已落地**：`arch.parse` 认 `ascendNNNx`（`Arch.family="ascend"`）；`sm_code` 对 ascend 抛错（不喂 nvcc）；
+  > `supports` 对 ascend 抛 category error、`unsupported` 返回 `[]`；`available_arches` 认 ascend 目录。
+  > `tests/test_arch.py` +8 项。
 - **A9（P2）`hw_kb/tilelang/ascend910c/`**：用 AscendGYM Batch1 的真实 shape 建 KB 骨架，标 `PARTIAL`
   待 910C 探针（与 sm12x 的 PARTIAL 同法）。
 - **A10（P2）任务转写**：AscendGYM 的 ops_src baseline → ForgeKernel task（Ascend C 做 ref / TileLang

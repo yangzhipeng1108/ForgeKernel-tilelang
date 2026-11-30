@@ -54,3 +54,51 @@ def test_available_arches_lists_the_created_sm86_trees(tmp_path):
         (tmp_path / "hw_kb" / lang / "sm100").mkdir(parents=True)
     assert "sm86" in arch.available_arches(tmp_path, "tilelang")
     assert "sm86" in arch.available_arches(tmp_path, "cuda")
+
+
+# ---------------------------------------------------------------- Ascend tokens (A8)
+
+def test_parse_accepts_ascend_tokens_and_keeps_family():
+    a = arch.parse("ascend910c")
+    assert a.token == "ascend910c" and a.capability == 910 and a.suffix == "c"
+    assert a.family == "ascend" and a.is_ascend and not a.is_cuda
+    # case-insensitive, normalised lowercase
+    assert arch.parse("Ascend310P").token == "ascend310p"
+
+
+def test_ascend_token_has_no_cuda_arch_spelling():
+    with pytest.raises(ValueError):
+        arch.parse("ascend910c").sm_code
+
+
+def test_cuda_token_is_still_cuda_family():
+    a = arch.parse("sm90a")
+    assert a.family == "cuda" and a.is_cuda and a.sm_code == "sm_90a"
+
+
+def test_supports_raises_for_non_cuda_family():
+    # "does an NPU ship wgmma" is a category error, not False
+    with pytest.raises(ValueError):
+        arch.supports("ascend910c", "wgmma")
+
+
+def test_unsupported_is_empty_for_ascend():
+    # CUDA instruction families do not apply, so nothing is "lacking" (caller omits the note)
+    assert arch.unsupported("ascend910c", ("wgmma", "tma", "tcgen05")) == []
+
+
+def test_unsupported_unchanged_for_cuda():
+    assert arch.unsupported("sm86", ("wgmma", "tcgen05")) == ["wgmma", "tcgen05"]
+    assert arch.unsupported("sm100", ("wgmma", "tcgen05")) == []
+
+
+def test_available_arches_lists_ascend_tree(tmp_path):
+    (tmp_path / "hw_kb" / "tilelang" / "ascend910c").mkdir(parents=True)
+    (tmp_path / "hw_kb" / "tilelang" / "sm120").mkdir(parents=True)
+    got = arch.available_arches(tmp_path, "tilelang")
+    assert "ascend910c" in got and "sm120" in got
+
+
+def test_kb_dir_resolves_ascend_token(tmp_path):
+    d = arch.kb_dir(tmp_path, "tilelang", "ascend910c")
+    assert d == tmp_path / "hw_kb" / "tilelang" / "ascend910c"
