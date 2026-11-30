@@ -152,6 +152,17 @@ HTML 仪表盘**（baseline vs candidate profile、每轮证据链）。低成�
 | **P2** | I6 native handoff（retry 不 re-roll + next_action resume） | 低 | 部分适用 | ⬜ 取思路 | agent 调用侧 |
 | **P2** | I7 离线 HTML dashboard | 低 | 无 GPU | ✅ | report |
 
+> **落地状态（本轮）**：
+> - ✅ **I1** `src/forgekernel/knowledge_ab.py`（`compare_knowledge`/`Pair`/`render_knowledge_ab`）
+> - ✅ **I2** `src/forgekernel/diagnosis_gate.py`（`retrieval_gate`/`basis_from_meta_record`）
+> - ✅ **I3** `src/forgekernel/knowledge_delivery.py`（预算 + `card_digest` + `usage_ledger` 交付≠使用）
+> - ✅ **I4** `src/forgekernel/freeze.py`（`freeze_config`/`config_digest`/`resume_decision`）
+> - ✅ **I5** `src/forgekernel/evidence_ledger.py`（tokens/wall unknown + `collect_once` 不可变 + `reverify` 单列 + 归属校验）
+> - ⬜ **I6** 仅文档（ForgeKernel 自起 agent；取「retry 不 re-roll + next_action 驱动 resume」思路）
+> - ✅ **I7** `src/forgekernel/dashboard.py`（`render_dashboard`/`verify_dashboard` 离线 HTML + JSON digest）
+> - 测试：`tests/test_inferrsi_i1_i2.py`（16）、`tests/test_inferrsi_i3_i7.py`（14），共 30 项，纯 CPU。
+> - 上述均为**纯逻辑模块 + 单测**；driver 侧接线（检索门接入 prompt、dashboard 接 run 产物）为集成点，逻辑已就绪。
+
 ---
 
 ## 六、验收标准（可机械检验）
