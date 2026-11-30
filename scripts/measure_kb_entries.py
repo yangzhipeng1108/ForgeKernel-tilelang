@@ -82,6 +82,12 @@ NCU_CONFIGS = ([(label, ["gemm", label.split("@")[1], label.split("@")[0]])
 # sm_100a compiles but fails to load with CUDA_ERROR_NO_BINARY_FOR_GPU.
 KB_ARCH_TO_TARGET = {"sm90": "sm_90a", "sm100": "sm_100a", "sm120": "sm_120a",
                      "sm86": "sm_86"}
+# KB trees for a NON-CUDA target (Ascend NPU). They exist so a tilelang student can write Ascend
+# kernels (tilelang.ascend backend), but THIS script's four rungs compile CUDA kernels, so it can
+# never measure them -- `--arch` refuses these with a message pointing at the Ascend backend. Kept
+# as a separate set (not in KB_ARCH_TO_TARGET) so "the map" never claims a `sm_` target a tree
+# does not have, and so the coverage test knows every tree.
+KB_ARCH_NON_CUDA = {"ascend910c"}
 
 # Rung name -> what the entry needs from it. Each maps to a function in the probe body below.
 RUNGS = {
@@ -605,6 +611,11 @@ def main() -> int:
                          "executed reading into a certified one)")
     args = ap.parse_args()
 
+    if args.arch in KB_ARCH_NON_CUDA:
+        print(f"error: {args.arch!r} is a non-CUDA (Ascend NPU) tree; this script compiles CUDA "
+              f"kernels and cannot measure it. Use TileLang's Ascend backend "
+              f"(tilelang.ascend, msprof-timed) on an NPU host instead.", file=sys.stderr)
+        return 2
     if args.arch not in KB_ARCH_TO_TARGET:
         print(f"error: --arch must be one of {sorted(KB_ARCH_TO_TARGET)}, "
               f"got {args.arch!r}", file=sys.stderr)

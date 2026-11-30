@@ -296,6 +296,10 @@ ForgeKernel 的 `lang_mode.py` 只有 **3 个模式** `cutedsl / cuda / tilelang
   > `tests/test_arch.py` +8 项。
 - **A9（P2）`hw_kb/tilelang/ascend910c/`**：用 AscendGYM Batch1 的真实 shape 建 KB 骨架，标 `PARTIAL`
   待 910C 探针（与 sm12x 的 PARTIAL 同法）。
+  > ✅ **已落地（骨架）**：`hw_kb/tilelang/ascend910c/index.md`（空 ledger，msprof 计时、Cube/DMA/SIMD
+  > 接口、CANN/torch_npu/Bisheng 版本口径）；`measure_kb_entries.KB_ARCH_NON_CUDA={"ascend910c"}`
+  > （脚本拒绝并对 ascend 给明确提示）；kb_lint 0、test_tilelang_mode/test_kb_arch/test_arch 104 passed。
+  > 数值待 910C 探针升 WORKS。
 - **A10（P2）任务转写**：AscendGYM 的 ops_src baseline → ForgeKernel task（Ascend C 做 ref / TileLang
   做 student），复用其冻结测试 + golden。
 

@@ -673,7 +673,9 @@ def test_the_kb_measurement_script_maps_directory_names_to_real_cuda_targets():
     plain form would look healthy right up to the first real compile."""
     mod = _measure_script()
     trees = {p.name for p in TL_KB.iterdir() if p.is_dir()}
-    assert trees == set(mod.KB_ARCH_TO_TARGET)
+    # every KB tree is either a CUDA target the script can measure, or an acknowledged non-CUDA
+    # (Ascend) tree the script refuses -- no tree may silently fall through
+    assert trees == set(mod.KB_ARCH_TO_TARGET) | set(mod.KB_ARCH_NON_CUDA)
     assert mod.KB_ARCH_TO_TARGET["sm90"] == "sm_90a"
     assert mod.KB_ARCH_TO_TARGET["sm100"] == "sm_100a"
     assert mod.KB_ARCH_TO_TARGET["sm120"] == "sm_120a"
