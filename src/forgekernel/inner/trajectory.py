@@ -125,6 +125,14 @@ class IterationRecord:
     # e_cand / e_ref and the stress profiles' statuses. {} = contract off, no eval, or
     # recorded before the field existed.
     precision: dict = field(default_factory=dict)
+    # ---- cost accounting (budget_audit / STS) ----
+    # The cumulative agent token cost spent by the moment this row's eval finished (failed and
+    # no-improvement attempts included), and whether that number is known. The STS score reads
+    # (cumulative_tokens, vs_ref) per row; a row whose cost is unknown (tokens_available False or
+    # cumulative_tokens None) makes the whole STS "unavailable" -- it is never interpolated from a
+    # terminal total. None / True on rows recorded before cost accounting existed.
+    cumulative_tokens: int | None = None
+    tokens_available: bool = True
 
     def __post_init__(self):
         if self.verdict not in ("KEEP", "REVERT", "NEUTRAL"):

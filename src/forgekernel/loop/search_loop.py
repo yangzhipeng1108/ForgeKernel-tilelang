@@ -414,6 +414,10 @@ class EvolutionResult:
     best: Genome | None
     best_reward: float
     evaluations: int             # total evaluate() calls — the GPU budget the loop spent
+    # Budget-aware score (forgekernel.budget_audit.StsResult) when evolve() was given per-eval
+    # token costs and a budget; None when cost was not tracked. The same final reward can score
+    # differently by how early it was reached — this is that number.
+    sts: object | None = None
 
     @property
     def improved(self) -> bool:
@@ -424,7 +428,8 @@ class EvolutionResult:
         return bool(first) and self.best_reward > first[0][1]
 
 
-def evolve(evaluate, *, config: EvolutionConfig | None = None, seed: int = 0) -> EvolutionResult:
+def evolve(evaluate, *, config: EvolutionConfig | None = None, seed: int = 0,
+           cost_hook=None, budget_max: int | None = None) -> EvolutionResult:
     """Run the generate -> evaluate -> select -> mutate loop; return the best genome found.
 
     ``evaluate(genome) -> float`` is the measured reward (GPU hook in production; any function
@@ -441,8 +446,15 @@ def evolve(evaluate, *, config: EvolutionConfig | None = None, seed: int = 0) ->
     4. **mutate** — children are ``mutate(parent)``; a fresh random genome is injected if the
        previous generation collapsed to fewer distinct parents than the population needs.
 
-    ``seed`` makes the whole search reproducible (a recorded run can be replayed)."""
+    ``seed`` makes the whole search reproducible (a recorded run can be replayed).
+
+    ``cost_hook(genome) -> int | None`` (optional) returns the token cost one evaluation spent;
+    when both it and ``budget_max`` are given, the result carries a budget-aware ``sts`` score
+    (``forgekernel.budget_audit``): the same final reward scores higher the earlier it was reached.
+    ``cost_hook`` is called once per *distinct* genome (like ``evaluate``); a None cost marks that
+    checkpoint unknown and the STS reads ``unavailable`` rather than estimating it."""
     import random as _random
+    from forgekernel import budget_audit
     rng = _random.Random(seed)
     cfg = config or EvolutionConfig()
     if cfg.population < 1:
@@ -451,6 +463,9 @@ def evolve(evaluate, *, config: EvolutionConfig | None = None, seed: int = 0) ->
         raise ValueError("elite must be in [0, population]")
 
     cache: dict[tuple[str, ...], float] = {}
+    costs: dict[tuple[str, ...], int | None] = {}
+    eval_order: list[tuple[str, ...]] = []          # distinct genomes in first-evaluated order
+    track_cost = cost_hook is not None
 
     def _score(g: Genome) -> float:
         k = g.key()
@@ -458,6 +473,12 @@ def evolve(evaluate, *, config: EvolutionConfig | None = None, seed: int = 0) ->
             return cache[k]
         r = float(evaluate(g))
         cache[k] = r
+        if track_cost:
+            try:
+                costs[k] = None if (c := cost_hook(g)) is None else int(c)
+            except (TypeError, ValueError):
+                costs[k] = None
+            eval_order.append(k)
         return r
 
     history: list[GenerationRecord] = []
@@ -497,8 +518,28 @@ def evolve(evaluate, *, config: EvolutionConfig | None = None, seed: int = 0) ->
                 best, best_reward = g, r
     if best is None:
         best_reward = 0.0
+    sts = None
+    if track_cost and budget_max is not None:
+        # One checkpoint per *actual evaluation* (distinct genome, in eval order), NOT per
+        # history-row: elites recur across generations but are evaluated once. best_speedup is the
+        # running best reward + 1 (reward 0 = no change vs the reference = speedup 1).
+        checkpoints = []
+        running_tokens = 0
+        running_best = 0.0
+        for k in eval_order:
+            c = costs.get(k)
+            running_best = max(running_best, cache[k])
+            if c is None:
+                checkpoints.append(budget_audit.Checkpoint(
+                    cumulative_tokens=None, best_speedup=running_best + 1.0,
+                    tokens_available=False))
+            else:
+                running_tokens += c
+                checkpoints.append(budget_audit.Checkpoint(
+                    cumulative_tokens=running_tokens, best_speedup=running_best + 1.0))
+        sts = budget_audit.sts(checkpoints, budget_max)
     return EvolutionResult(history=history, best=best, best_reward=best_reward,
-                           evaluations=len(cache))
+                           evaluations=len(cache), sts=sts)
 
 
 def render_evolution(result: EvolutionResult) -> str:
