@@ -231,3 +231,66 @@ CUDA-L2 是 LLM + **强化学习**优化 HGEMM 的系统。要借鉴的是它的
 > 落地建议顺序：先做 **P0（ForeSight 三桶 + 选杠杆规则，无 GPU 可立即测试）**，再做 **P2 低成本的
 > CUDA-L2 评测/任务/基线改造（A3/A4/A5/A6/A7）**，最后才是需 GPU 的 **A1 搜索环 / A2 双评测 /
 > PipeLink 跨 GPU 运行验证**。
+
+---
+
+## 7. TileScale —— 参考不吸收（只借思想，禁止同环境安装）
+
+### 7.1 它是什么
+
+`tile-ai/tilescale` 是 **[tile-ai/tilelang](https://github.com/tile-ai/tilelang) 的官方 fork**（同一个 tile-ai
+组织），基于上游固定 commit `550e25d`（2026-06-04），在此之上增加**单机多卡、kernel 内细粒度通信**：
+
+- kernel 内直接写 peer load/store/copy/TMA、signal、wait、atomic、barrier，以及 NVSwitch 的 multimem（multicast）；
+- 分布式 allocator（CUDA IPC 或 VMM fabric handle），`compile_once` 多进程 JIT 协调；
+- 示例面：AG-GEMM、GEMM-all-reduce、reduce-scatter、GEMM-RS-specialized。
+
+**两个关键事实：**
+
+1. **同一 import 命名空间**：pip 包名 `tilescale`，但 `import` 名仍是 `tilelang`（fork 刻意如此）。**与上游
+   `tilelang` 不能装在同一环境**，会互相覆盖。
+2. **验证范围极窄**：0.0.2 只在 **8×B200 + CUDA 13.2/13.3 + NVSwitch + IMEX** 上验证；多节点、NVSHMEM、
+   DeepEP 明确不支持；SM120/3090 上只能走 CUDA IPC 路径，multimem 直接跳过。
+
+### 7.2 为什么不停留于「能不能嵌入」，而要「只借思想」
+
+ForgeKernel 对 TileLang 的依赖只在**「kernel 文件语言」**层（见 `loop/lang_mode.py` 的
+`TILELANG_LANGUAGES = {"tilelang"}`、后缀 `_tl.py`；以及 `leaderboard.py`/`taskcard.py`/`link.py` 里的
+`import tilelang`），不是把它当编译器引擎深度嵌入。于是嵌入 TileScale 有三条路：
+
+| 方式 | 可行性 | 硬件门槛 | ForgeKernel 收益 | 风险 |
+|---|---|---|---|---|
+| A 装成 `tilelang` 替换库 | ❌ | — | 无 | **破坏现有 TileLang 模式**（旧基线 + 依赖锁死） |
+| B 新语言模式（`_ts.py` + 独立 venv + 子进程） | ⚠️ 理论可行 | B200 + NVSwitch + IMEX | 低（任务面是单算子，不是多卡分布） | 命名空间冲突需隔离，API 不稳 |
+| **C 只借原则进 hw_kb** | ✅ | 无 | 中 | 无 |
+
+**结论：选 C。** 不装 `tilescale`，把它可迁移的原则写进 TileLang 模式的 KB。
+
+### 7.3 值得借的三条原则
+
+1. **通信与计算是同一个调度问题。** 不要「先算完算子、再单独调 collective」，要在 kernel 内让本地计算与
+   peer 数据搬运 overlap。这与 sm120 已汇总的 `decode_is_the_one_bandwidth_bound_case.md`、
+   `sm120_serving_decode_levers.md` 的结论同源，已在 `sm120/communication_and_compute_share_one_schedule.md`
+   落成 KB 条目（只写定性原则，数值标 `unknown`，**PARTIAL** 不冒充实测）。
+2. **能力探测 + 分级 gate，运行时不假设。** TileScale 的 `_supports_vmm_fabric()` / `_supports_multicast()`
+   在**运行时**探测能力，失败就降级（VMM→IPC）或跳过（multimem），绝不把「没跑」当成「跑过」。这与本仓库
+   已有的 **PARTIAL / WORKS / PARTIAL→WORKS 探针流程**（`docs/sm12x-partial-to-works-probes.md`）是同一纪律，
+   可交叉引用而非新增机制。
+3. **可审计的验证报告。** `docs/release_v0_0726.md` 给每个测试切片一个 JUnit 记录 + SHA-256，并明确写出
+   「能力跳过 ≠ 通过」、IMEX 前后两阶段结果各不相同。可作为本仓库实验记录（PARTIAL 升降级证据）的格式参考。
+
+### 7.4 禁止事项（写死在文档里，避免后来人踩坑）
+
+- **禁止** `pip install tilescale` 进 ForgeKernel 的运行环境，或进任何同时 `import tilelang` 的环境。
+- **禁止**把 `[loop] tilelang_source_dirs` 指向 tilescale checkout 后当成上游 TileLang 使用。
+- 若**将来**确有多卡分布式 kernel 优化需求，才按方式 B 做**隔离式**接入（独立 venv + 子进程 + `_ts.py` 后缀），
+  且必须真有 B200 + NVSwitch + IMEX 机器。
+
+### 7.5 落地状态
+
+| 借鉴项 | 状态 | 落地 |
+|---|---|---|
+| C-1 通信计算同调度原则 | ✅ 已入 KB | `hw_kb/tilelang/sm120/communication_and_compute_share_one_schedule.md`（PARTIAL，index 已登记） |
+| C-2 运行时能力探测 + 分级 gate | ✅ 已有机制，交叉引用 | 复用 `docs/sm12x-partial-to-works-probes.md` 与 `sm120_pcie_collectives.md`，无新代码 |
+| C-3 可审计验证报告格式 | ✅ 参考 | 形成本仓库 PARTIAL 升降级记录模板的参考，无新代码 |
+| A/B 嵌入 TileScale | ✗ 不做 | 硬件不匹配 + 会破坏现有 TileLang 模式 |
